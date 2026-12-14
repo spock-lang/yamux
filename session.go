@@ -179,6 +179,10 @@ GET_ID:
 	// Get an ID, and check for stream exhaustion
 	id := atomic.LoadUint32(&s.nextStreamID)
 	if id >= math.MaxUint32-1 {
+		select {
+		case <-s.synCh:
+		default:
+		}
 		return nil, ErrStreamsExhausted
 	}
 	if !atomic.CompareAndSwapUint32(&s.nextStreamID, id, id+2) {
@@ -192,18 +196,25 @@ GET_ID:
 	s.inflight[id] = struct{}{}
 	s.streamLock.Unlock()
 
-	if s.config.StreamOpenTimeout > 0 {
-		go s.setOpenTimeout(stream)
-	}
-
 	// Send the window update to create
 	if err := stream.sendWindowUpdate(); err != nil {
-		select {
-		case <-s.synCh:
-		default:
-			s.logger.Printf("[ERR] yamux: aborted stream open without inflight syn semaphore")
+		s.streamLock.Lock()
+		delete(s.streams, id)
+		_, hadInflight := s.inflight[id]
+		delete(s.inflight, id)
+		s.streamLock.Unlock()
+		if hadInflight {
+			select {
+			case <-s.synCh:
+			default:
+				s.logger.Printf("[ERR] yamux: aborted stream open without inflight syn semaphore")
+			}
 		}
 		return nil, err
+	}
+
+	if s.config.StreamOpenTimeout > 0 {
+		go s.setOpenTimeout(stream)
 	}
 	return stream, nil
 }
