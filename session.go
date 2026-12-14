@@ -723,6 +723,7 @@ func (s *Session) incomingStream(id uint32) error {
 func (s *Session) closeStream(id uint32) {
 	s.streamLock.Lock()
 	if _, ok := s.inflight[id]; ok {
+		delete(s.inflight, id)
 		select {
 		case <-s.synCh:
 		default:
@@ -739,13 +740,13 @@ func (s *Session) establishStream(id uint32) {
 	s.streamLock.Lock()
 	if _, ok := s.inflight[id]; ok {
 		delete(s.inflight, id)
+		select {
+		case <-s.synCh:
+		default:
+			s.logger.Printf("[ERR] yamux: established stream without inflight SYN (didn't have semaphore)")
+		}
 	} else {
 		s.logger.Printf("[ERR] yamux: established stream without inflight SYN (no tracking entry)")
-	}
-	select {
-	case <-s.synCh:
-	default:
-		s.logger.Printf("[ERR] yamux: established stream without inflight SYN (didn't have semaphore)")
 	}
 	s.streamLock.Unlock()
 }
